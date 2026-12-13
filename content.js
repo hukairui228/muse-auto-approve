@@ -4,12 +4,20 @@
 
   const buttons = 'button,[role="button"],a';
   const permissions = new Map([
-    ['site', /^(?:always allow(?: this site)?|始终允许|总是允许|永久允许|始终允许(?:此|该|本)(?:网站|站点))$/i],
+    ['site', /^(?:always allow(?: this site| uploads to this site)?|始终允许上传到(?:此|该|本)(?:网站|站点)|始终允许向(?:此|该|本)(?:网站|站点)上传|始终允许|总是允许|永久允许|始终允许(?:此|该|本)(?:网站|站点))$/i],
     ['once', /^(?:allow once|仅本次允许|本次允许|仅允许这一次|仅允许一次|允许一次|仅此次允许|此次允许)$/i],
     ['allow', /^(?:allow|允许)$/i]
   ]);
+  const bulkPermissions = new Map([
+    ['site', /^(?:allow all always|always allow all|始终全部允许|始终允许全部|全部始终允许|始终允许所有请求)$/i],
+    ['once', /^(?:allow all once|仅本次全部允许|本次全部允许|全部允许一次|全部仅允许一次|仅本次允许全部|一次性全部允许)$/i],
+    ['allow', /^(?:allow all|全部允许|允许全部)$/i]
+  ]);
   const prompt = /\bneeds approval\b|\ballow .+? to .+|需要(?:你的|您的)?(?:批准|审批|授权|许可)|请求(?:批准|审批|授权)|是否允许.{1,100}[？?]/i;
+  const surface = '[data-hatch-approval-surface],[data-testid="hatch-inline-approval-card"]';
+  const rowSelector = '[role="button"][aria-controls]';
   const handled = new WeakMap();
+  let settleUntil = 0;
   const recent = new Map();
   let mode = 'off', pending, observer, scanTimer, interval, island, hideTimer;
 
@@ -25,14 +33,45 @@
   // A resolved option can disappear before the card unmounts.
   function requestText(card) {
     const copy = card.cloneNode(true);
-    copy.querySelectorAll(buttons + ',script,style,[hidden],[aria-hidden="true"]').forEach(node => node.remove());
+    copy.querySelectorAll('button,a,script,style,[hidden],[aria-hidden="true"]').forEach(node => node.remove());
+    copy.querySelectorAll('[role="button"]').forEach(node => {
+      if (!node.matches(rowSelector)) node.remove();
+    });
     return copy.textContent.replace(/\s+/g, '');
   }
 
   function candidates() {
+    if (Date.now() < settleUntil) return [];
     const groups = new Map();
-    for (const node of document.querySelectorAll(buttons)) {
-      if (node.isContentEditable || !visible(node)) continue;
+    const scopes = [...document.querySelectorAll(surface)].filter(visible);
+    for (const scope of scopes) {
+      const rows = new Map();
+      const bulk = [];
+      const single = scope.hasAttribute('data-hatch-single-approval');
+      for (const node of scope.querySelectorAll('button,[role="button"]')) {
+        if (node.matches(rowSelector) || node.isContentEditable || !visible(node) || node.closest(surface) !== scope) continue;
+        const label = text(node);
+        const bulkKind = [...bulkPermissions].find(([, pattern]) => pattern.test(label))?.[0];
+        if (bulkKind && !single) {
+          bulk.push({node, label, kind: bulkKind});
+          continue;
+        }
+        const kind = [...permissions].find(([, pattern]) => pattern.test(label))?.[0];
+        if (!kind) continue;
+        const row = node.parentElement.closest(rowSelector);
+        const card = !single && row && scope.contains(row) ? row : scope;
+        if (!rows.has(card)) rows.set(card, []);
+        rows.get(card).push({node, label, kind});
+      }
+      // Never dispatch both the aggregate action and a row action for one queue.
+      if (bulk.some(option => mode === 'site' || option.kind !== 'site')) {
+        groups.set(scope, {message: requestText(scope), options: bulk, batch: true});
+      } else {
+        for (const [card, options] of rows) groups.set(card, {message: requestText(card), options});
+      }
+    }
+    for (const node of scopes.length ? [] : document.querySelectorAll(buttons)) {
+      if (node.isContentEditable || node.matches(rowSelector) || !visible(node) || node.closest(surface)) continue;
       const label = text(node);
       const kind = [...permissions].find(([, pattern]) => pattern.test(label))?.[0];
       if (!kind) continue;
@@ -52,15 +91,18 @@
     const now = Date.now();
     for (const [key, time] of recent) if (now - time > 4000) recent.delete(key);
     const result = [];
-    for (const [card, {message, options}] of groups) {
-      const key = requestText(card);
+    for (const [card, {message, options, batch}] of groups) {
+      const body = card.matches(surface + ',' + rowSelector) ? message : requestText(card);
+      const id = card.getAttribute('aria-controls') || (card.hasAttribute('data-hatch-single-approval')
+        ? card.querySelector(rowSelector)?.getAttribute('aria-controls') : null);
+      const key = batch ? 'batch:' + body : id ? id + ':' + body : body;
       if (!key || handled.get(card) === key || recent.has(key)) continue;
       if ([...groups.keys()].some(other => other !== card && card.contains(other))) continue;
       const order = mode === 'site' ? ['site', 'once', 'allow'] : ['once', 'allow'];
       const selected = order.map(kind => options.find(option => option.kind === kind)).find(Boolean);
       if (!selected || options.filter(option => option.kind === selected.kind).length !== 1) continue;
-      if (selected.node.closest(':disabled,[aria-disabled="true"]') || getComputedStyle(selected.node).pointerEvents === 'none') continue;
-      result.push({...selected, card, message, key});
+      if (selected.node.closest('[aria-busy="true"],:disabled,[aria-disabled="true"]') || getComputedStyle(selected.node).pointerEvents === 'none') continue;
+      result.push({...selected, card, message, key, batch});
     }
     return result;
   }
@@ -101,11 +143,14 @@
         if (match) {
           handled.set(match.card, match.key);
           recent.set(match.key, Date.now());
+          // A batch can unmount row by row. Wait for Muse to settle before looking for leftovers.
+          if (match.batch) settleUntil = Date.now() + 1100;
           match.node.click();
           chrome.runtime.sendMessage({type: 'muse-approved', label: match.label}).catch(() => {});
           notify(match.label);
         }
-        schedule();
+        if (match?.batch) setTimeout(schedule, 1110);
+        else schedule();
       }, 150);
     }, 180);
   }
@@ -120,11 +165,16 @@
     if (mode === 'off') return;
     observer = new MutationObserver(schedule);
     observer.observe(document, {subtree: true, childList: true, characterData: true, attributes: true,
-      attributeFilter: ['disabled', 'aria-disabled', 'aria-label', 'hidden', 'aria-hidden', 'inert']});
+      attributeFilter: ['disabled', 'aria-disabled', 'aria-label', 'hidden', 'aria-hidden', 'inert', 'aria-busy', 'data-hatch-approval-surface']});
     interval = setInterval(schedule, 2500);
     schedule();
   }
 
+  chrome.runtime.onMessage?.addListener((message, sender, reply) => {
+    if (message.type === 'health') reply({version: chrome.runtime.getManifest().version, mode});
+  });
+  window.addEventListener('pageshow', schedule);
+  document.addEventListener('visibilitychange', schedule);
   let changed = false;
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'sync' && changes.mode) {

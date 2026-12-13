@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Muse Auto-Approve",
-  "version": "1.1.0",
+  "version": "1.1.2",
   "description": "自动点击 muse.ai 上 Kiwi 的权限批准弹窗（Always allow this site / Allow once），零操作放行。",
   "permissions": ["storage"],
   "background": { "service_worker": "background.js" },

@@ -52,3 +52,17 @@ chrome.storage.onChanged.addListener((_, area) => { if (area === "local") load()
 $("#reset").addEventListener("click", () => {
   chrome.runtime.sendMessage({ type: "reset" });
 });
+
+async function showConnection() {
+  const version = chrome.runtime.getManifest().version;
+  const status = $('#connection');
+  try {
+    const [tab] = await chrome.tabs.query({active:true, currentWindow:true});
+    const reply = await chrome.tabs.sendMessage(tab.id, {type:'health'}, {frameId:0});
+    if (reply?.version !== version) throw new Error('Page needs refresh');
+    status.textContent = 'v' + version + ' · 已连接 Muse';
+  } catch {
+    status.textContent = 'v' + version + ' · 未连接，请打开或刷新 Muse 页面';
+  }
+}
+showConnection();

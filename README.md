@@ -2,7 +2,7 @@
 
 在 Chrome 里自动处理 Muse 网页上 Kiwi 的权限请求，支持中文和英文界面。适用于 `https://muse.ai/` 及其 HTTPS 子域名。非官方扩展。
 
-**[下载 Chrome 扩展 ZIP（v1.1.0）](https://github.com/hukairui228/muse-auto-approve/releases/download/v1.1.0/muse-auto-approve-v1.1.0.zip)** · [查看版本说明](https://github.com/hukairui228/muse-auto-approve/releases/latest)
+**[下载 Chrome 扩展 ZIP（v1.1.2）](https://github.com/hukairui228/muse-auto-approve/releases/download/v1.1.2/muse-auto-approve-v1.1.2.zip)** · [查看版本说明](https://github.com/hukairui228/muse-auto-approve/releases/latest)
 
 > [!WARNING]
 > 首次安装默认「优先始终允许」。如果弹窗提供永久授权，扩展会优先点击它，之后该站点可能不再询问。扩展只识别提示和按钮文字，无法判断操作是否安全。请只在可信任务中启用。想先手动检查，请在打开或刷新 Muse 前选择「暂停」。暂停不会撤销已经授予的权限。
@@ -25,6 +25,8 @@
 | 单次审批 | 自动点击「仅本次允许」或 Allow once，也会点击普通的「允许」。如果只有永久授权选项，就留给你处理。 |
 | 暂停 | 停止自动点击，所有请求由你处理。 |
 
+**多条审批同时出现时**，优先始终允许模式会先找「Allow all always」，没有则使用「Allow all once」或「Allow all」。单次审批模式不会点永久授权。整批只点一次，等待页面更新后再检查剩余请求。没有批量按钮时按行处理。批量授权可能涉及多个站点，请确认这是你希望的行为。
+
 例如，想让 Kiwi 每次自动点「仅本次允许」，就选 **单次审批**。如果你希望亲自确认每一次请求，请选 **暂停**。
 
 自动点击后，页面右下角会短暂显示点了哪个按钮。工具栏数字是累计点击次数，面板显示最近 10 条。点击记录只能说明扩展执行了点击，最终授权结果请以 Muse 为准。
@@ -35,7 +37,7 @@
 
 **弹窗没有自动处理？** 检查扩展是否启用、是否暂停，以及当前页面是否属于 muse.ai。刷新页面后再试。按钮不可用、同一选项重复、提示文案无法识别时，扩展会跳过。相同正文的弹窗重绘后有 4 秒冷却期。请手动处理未识别的请求。
 
-**怎么更新？** 下载新版并解压，用新版文件替换原安装目录里的文件。在 `chrome://extensions/` 找到扩展，点击重新加载，再刷新 Muse 页面。
+**怎么更新？** 下载新版并解压，用新版文件替换原安装目录里的文件。在 `chrome://extensions/` 找到扩展，点击重新加载，再刷新 Muse 页面。打开扩展确认底部显示「v1.1.2 · 已连接 Muse」。
 
 **怎么停用或卸载？** 临时停用可选「暂停」。要完全卸载，在 `chrome://extensions/` 找到扩展，点击「移除」。
 
@@ -45,4 +47,4 @@
 
 ## 本地测试
 
-开发环境已有 Playwright 和 Chrome 时，在仓库根目录运行 `node tests/approval.cjs`。测试使用模拟页面，不会操作真实 Muse 账号。
+开发环境已有 Playwright 和 Chrome 时，在仓库根目录运行 `node tests/approval.cjs`。另可用 Playwright Chromium 运行 `node tests/extension.cjs`，加载实际扩展验证批量审批、单条审批、模式切换和连续重绘。可用 CHROME_BIN 指定 Chrome for Testing 的可执行文件。测试使用模拟页面，不会操作真实 Muse 账号。
