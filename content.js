@@ -1,160 +1,138 @@
-/**
- * Muse Auto-Approve — content script
- * 自动点击 muse.ai 上 Kiwi agent 的权限批准弹窗。
- *
- * 匹配策略（防止误点）：
- * 1. 按钮文字必须精确匹配 Allow / Allow once / Always allow this site（忽略大小写与空白差异）
- * 2. 按钮必须位于一个"像权限卡片"的容器里：容器文本包含 "Needs approval"
- *    或匹配 /allow … to …/ 结构（如 "Allow Kiwi to upload this file using Browser?"）
- * 3. 排除 Deny 按钮
- */
-
 (() => {
   if (window.__museAutoApproveLoaded) return;
   window.__museAutoApproveLoaded = true;
 
-  let mode = "site"; // "site" = Always allow this site | "once" = Allow once | "off"
+  const buttons = 'button,[role="button"],a';
+  const permissions = new Map([
+    ['site', /^(?:always allow(?: this site)?|始终允许|总是允许|永久允许|始终允许(?:此|该|本)(?:网站|站点))$/i],
+    ['once', /^(?:allow once|仅本次允许|本次允许|仅允许这一次|仅允许一次|允许一次|仅此次允许|此次允许)$/i],
+    ['allow', /^(?:allow|允许)$/i]
+  ]);
+  const prompt = /\bneeds approval\b|\ballow .+? to .+|需要(?:你的|您的)?(?:批准|审批|授权|许可)|请求(?:批准|审批|授权)|是否允许.{1,100}[？?]/i;
+  const handled = new WeakMap();
+  const recent = new Map();
+  let mode = 'off', pending, observer, scanTimer, interval, island, hideTimer;
 
-  chrome.storage.sync.get({ mode: "site" }, (r) => { mode = r.mode; });
+  function text(node) {
+    return (node.innerText || node.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').replace(/(?<=[\u3400-\u9fff]) +(?=[\u3400-\u9fff])/g, '');
+  }
+
+  function visible(node) {
+    return node.isConnected && !node.closest('[hidden],[inert],[aria-hidden="true"]') &&
+      node.getClientRects().length && node.checkVisibility({opacityProperty: true, visibilityProperty: true});
+  }
+
+  // A resolved option can disappear before the card unmounts.
+  function requestText(card) {
+    const copy = card.cloneNode(true);
+    copy.querySelectorAll(buttons + ',script,style,[hidden],[aria-hidden="true"]').forEach(node => node.remove());
+    return copy.textContent.replace(/\s+/g, '');
+  }
+
+  function candidates() {
+    const groups = new Map();
+    for (const node of document.querySelectorAll(buttons)) {
+      if (node.isContentEditable || !visible(node)) continue;
+      const label = text(node);
+      const kind = [...permissions].find(([, pattern]) => pattern.test(label))?.[0];
+      if (!kind) continue;
+      let card = node.parentElement;
+      for (let depth = 0; card && card !== document.body && depth < 14; depth++, card = card.parentElement) {
+        if (card.matches('main,[role="main"],#root,#__next')) break;
+        const message = text(card);
+        if (message.length > 1600) break;
+        if (prompt.test(message)) {
+          if (!groups.has(card)) groups.set(card, {message, options: []});
+          groups.get(card).options.push({node, label, kind});
+          break;
+        }
+        if (card.matches('dialog,[role="dialog"],main,article,form')) break;
+      }
+    }
+    const now = Date.now();
+    for (const [key, time] of recent) if (now - time > 4000) recent.delete(key);
+    const result = [];
+    for (const [card, {message, options}] of groups) {
+      const key = requestText(card);
+      if (!key || handled.get(card) === key || recent.has(key)) continue;
+      if ([...groups.keys()].some(other => other !== card && card.contains(other))) continue;
+      const order = mode === 'site' ? ['site', 'once', 'allow'] : ['once', 'allow'];
+      const selected = order.map(kind => options.find(option => option.kind === kind)).find(Boolean);
+      if (!selected || options.filter(option => option.kind === selected.kind).length !== 1) continue;
+      if (selected.node.closest(':disabled,[aria-disabled="true"]') || getComputedStyle(selected.node).pointerEvents === 'none') continue;
+      result.push({...selected, card, message, key});
+    }
+    return result;
+  }
+
+  function notify(label) {
+    if (!island?.isConnected) {
+      island = document.createElement('div');
+      island.style.cssText = 'all:initial;position:fixed;z-index:2147483647;bottom:24px;right:20px;pointer-events:none';
+      island.attachShadow({mode: 'open'}).innerHTML = `<style>
+        div{display:flex;align-items:center;gap:10px;background:#070708;color:white;border-radius:40px;padding:10px 16px 10px 10px;box-shadow:0 8px 24px #0003,inset 0 0 0 1px #ffffff20;font:500 13px/1.45 system-ui;max-width:calc(100vw - 68px);transform-origin:80% 100%;animation:enter .26s both}
+        svg{background:#242526;border-radius:50%;padding:6px;flex:none}path{stroke-dasharray:22;animation:draw .21s .08s ease-out both}span{color:#bbb;font-size:12px}
+        .hide{animation:exit .21s ease-out both}
+        @keyframes enter{from{opacity:0;transform:translateY(7px) scale(.9)}72%{opacity:1;transform:scale(1.013)}to{transform:none}}
+        @keyframes draw{from{stroke-dashoffset:22}to{stroke-dashoffset:0}}
+        @keyframes exit{to{opacity:0;transform:translateY(4px) scale(.97)}}
+        @media(prefers-reduced-motion:reduce){div,path,.hide{animation:none}.hide{display:none}}
+      </style><div role="status"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 8l4 4 8-8" fill="none" stroke="#a3f2c4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>已自动点击<span></span></div>`;
+      document.documentElement.append(island);
+    }
+    const pill = island.shadowRoot.querySelector('div');
+    pill.classList.remove('hide');
+    pill.querySelector('span').textContent = label;
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => pill.classList.add('hide'), 2200);
+  }
+
+  function schedule() {
+    if (scanTimer || pending || mode === 'off') return;
+    scanTimer = setTimeout(() => {
+      scanTimer = null;
+      if (!chrome.runtime?.id) return configure('off');
+      const target = candidates()[0];
+      if (!target) return;
+      pending = setTimeout(() => {
+        pending = null;
+        if (!chrome.runtime?.id || mode === 'off') return;
+        const match = candidates().find(item => item.node === target.node && item.card === target.card && item.key === target.key && item.message === target.message && item.label === target.label);
+        if (match) {
+          handled.set(match.card, match.key);
+          recent.set(match.key, Date.now());
+          match.node.click();
+          chrome.runtime.sendMessage({type: 'muse-approved', label: match.label}).catch(() => {});
+          notify(match.label);
+        }
+        schedule();
+      }, 150);
+    }, 180);
+  }
+
+  function configure(value) {
+    mode = ['site', 'once'].includes(value) ? value : 'off';
+    observer?.disconnect();
+    clearInterval(interval);
+    clearTimeout(pending);
+    clearTimeout(scanTimer);
+    pending = scanTimer = null;
+    if (mode === 'off') return;
+    observer = new MutationObserver(schedule);
+    observer.observe(document, {subtree: true, childList: true, characterData: true, attributes: true,
+      attributeFilter: ['disabled', 'aria-disabled', 'aria-label', 'hidden', 'aria-hidden', 'inert']});
+    interval = setInterval(schedule, 2500);
+    schedule();
+  }
+
+  let changed = false;
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "sync" && changes.mode) mode = changes.mode.newValue;
+    if (area === 'sync' && changes.mode) {
+      changed = true;
+      configure(changes.mode.newValue);
+    }
   });
-
-  const clicked = new WeakSet();
-
-  // ---------- 工具 ----------
-
-  function normText(el) {
-    return (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
-  }
-
-  function isVisible(el) {
-    if (!el.isConnected) return false;
-    const rect = el.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return false;
-    const style = getComputedStyle(el);
-    return style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
-  }
-
-  /** 按钮是否位于权限卡片内 */
-  function insidePermissionCard(el) {
-    let node = el.parentElement;
-    for (let i = 0; i < 14 && node && node !== document.body; i++) {
-      const t = normText(node);
-      if (t.length >= 20) {
-        if (/needs approval/i.test(t)) return true;
-        if (/\ballow\b[\s\S]{0,100}?\bto\b/i.test(t)) return true;
-      }
-      node = node.parentElement;
-    }
-    return false;
-  }
-
-  /** 找出当前页面上所有可点的 allow 类按钮 */
-  function collectAllowButtons() {
-    const els = document.querySelectorAll('button, [role="button"], a');
-    const out = [];
-    for (const el of els) {
-      if (clicked.has(el)) continue;
-      const text = normText(el);
-      if (!text || text.length > 48) continue;
-
-      let kind = null;
-      if (/^always\s+allow(\s+this\s+site)?$/i.test(text)) kind = "always";
-      else if (/^allow\s+once$/i.test(text)) kind = "once";
-      else if (/^allow$/i.test(text)) kind = "allow";
-      if (!kind) continue; // Deny / 其他按钮一律不碰
-
-      if (!insidePermissionCard(el)) continue;
-      if (!isVisible(el)) continue;
-      out.push({ el, kind, label: text });
-    }
-    return out;
-  }
-
-  /** 按当前模式挑选要点的按钮 */
-  function pick(candidates) {
-    if (mode === "off" || candidates.length === 0) return null;
-    const by = (k) => candidates.find((c) => c.kind === k);
-    if (mode === "once") return by("once") || by("allow") || null;
-    return by("always") || by("once") || by("allow"); // site 模式：永久授权优先
-  }
-
-  /** 模拟真实点击（pointer/mouse 事件全套，兼容 React 合成事件） */
-  function realisticClick(el) {
-    const opts = { bubbles: true, cancelable: true, view: window };
-    try {
-      el.dispatchEvent(new PointerEvent("pointerdown", opts));
-      el.dispatchEvent(new MouseEvent("mousedown", opts));
-      el.dispatchEvent(new PointerEvent("pointerup", opts));
-      el.dispatchEvent(new MouseEvent("mouseup", opts));
-    } catch (_) { /* PointerEvent 不可用时降级 */ }
-    el.click();
-  }
-
-  function report(label) {
-    try {
-      chrome.runtime.sendMessage({ type: "muse-approved", label });
-    } catch (_) { /* 扩展重载中，忽略 */ }
-  }
-
-  function toast(label) {
-    const id = "__muse-approve-toast";
-    let box = document.getElementById(id);
-    if (!box) {
-      box = document.createElement("div");
-      box.id = id;
-      box.style.cssText = [
-        "position:fixed", "right:20px", "bottom:20px", "z-index:2147483647",
-        "background:#1c1c1e", "color:#fff", "border:1px solid #333",
-        "border-radius:10px", "padding:10px 14px",
-        "font:13px/1.4 -apple-system,'Segoe UI',sans-serif",
-        "box-shadow:0 6px 24px rgba(0,0,0,.45)",
-        "transition:opacity .4s", "opacity:0", "pointer-events:none",
-      ].join(";");
-      document.documentElement.appendChild(box);
-    }
-    box.textContent = "✓ 已自动允许：" + label;
-    box.style.opacity = "1";
-    clearTimeout(toast._t);
-    toast._t = setTimeout(() => { box.style.opacity = "0"; }, 2200);
-  }
-
-  // ---------- 扫描 ----------
-
-  let scanning = false;
-
-  function scan() {
-    if (scanning || mode === "off") return;
-    scanning = true;
-    try {
-      for (let i = 0; i < 3; i++) { // 一轮最多处理 3 个弹窗，防止极端情况连点
-        const target = pick(collectAllowButtons());
-        if (!target) break;
-        clicked.add(target.el);
-        const { el, kind, label } = target;
-        // 稍等一拍，让 React 完成挂载事件绑定
-        setTimeout(() => {
-          if (!el.isConnected) return;
-          realisticClick(el);
-          report(kind === "always" ? "Always allow this site" : label);
-          toast(kind === "always" ? "Always allow this site" : label);
-        }, 150);
-      }
-    } finally {
-      scanning = false;
-    }
-  }
-
-  const schedule = debounce(scan, 250);
-
-  function debounce(fn, ms) {
-    let t;
-    return () => { clearTimeout(t); t = setTimeout(fn, ms); };
-  }
-
-  const observer = new MutationObserver(schedule);
-  observer.observe(document.documentElement, { childList: true, subtree: true });
-  setInterval(scan, 1500); // 兜底轮询，防 MutationObserver 漏事件
-  scan();
+  chrome.storage.sync.get({mode: 'site'}).then(settings => {
+    if (!changed) configure(settings.mode);
+  }).catch(() => configure('off'));
 })();

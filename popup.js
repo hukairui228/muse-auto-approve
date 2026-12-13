@@ -50,6 +50,5 @@ load();
 chrome.storage.onChanged.addListener((_, area) => { if (area === "local") load(); });
 
 $("#reset").addEventListener("click", () => {
-  chrome.storage.local.set({ count: 0, log: [] });
-  chrome.action.setBadgeText({ text: "" });
+  chrome.runtime.sendMessage({ type: "reset" });
 });
