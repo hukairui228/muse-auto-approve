@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 300px;
+    background: #111113;
+    color: #f2f2f7;
+    font: 13px/1.5 -apple-system, "Segoe UI", sans-serif;
+    padding: 16px;
+  }
+  h1 { font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  h1 .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: #30d158; box-shadow: 0 0 6px #30d158;
+  }
+  .sub { color: #8e8e93; font-size: 11px; margin: 2px 0 14px; }
+  .opt {
+    display: flex; align-items: flex-start; gap: 10px;
+    padding: 10px 12px; border: 1px solid #2c2c2e; border-radius: 10px;
+    margin-bottom: 8px; cursor: pointer; transition: border-color .15s, background .15s;
+  }
+  .opt:hover { border-color: #48484a; }
+  .opt.active { border-color: #30d158; background: rgba(48, 209, 88, .08); }
+  .opt input { margin-top: 3px; accent-color: #30d158; }
+  .opt b { font-weight: 600; display: block; }
+  .opt span { color: #8e8e93; font-size: 11px; }
+  .stats {
+    margin-top: 14px; padding-top: 12px; border-top: 1px solid #2c2c2e;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .stats .num { font-size: 18px; font-weight: 700; color: #30d158; }
+  .stats .lbl { color: #8e8e93; font-size: 11px; }
+  #reset {
+    background: none; border: 1px solid #3a3a3c; color: #8e8e93;
+    border-radius: 6px; padding: 3px 10px; font-size: 11px; cursor: pointer;
+  }
+  #reset:hover { color: #f2f2f7; border-color: #48484a; }
+  #log { margin-top: 10px; max-height: 120px; overflow-y: auto; }
+  .log-item {
+    font-size: 11px; color: #8e8e93; padding: 3px 0;
+    border-bottom: 1px dashed #2c2c2e; display: flex; justify-content: space-between; gap: 8px;
+  }
+  .log-item .t { color: #636366; white-space: nowrap; }
+  .empty { color: #48484a; font-size: 11px; text-align: center; padding: 8px 0; }
+</style>
+</head>
+<body>
+  <h1><span class="dot"></span>Muse Auto-Approve</h1>
+  <div class="sub">muse.ai 权限弹窗自动批准</div>
+
+  <label class="opt" data-mode="site">
+    <input type="radio" name="mode" value="site">
+    <div><b>Always allow this site</b><span>一次批准，永久放行（推荐）</span></div>
+  </label>
+  <label class="opt" data-mode="once">
+    <input type="radio" name="mode" value="once">
+    <div><b>Allow once</b><span>每次只批单次，保留审批痕迹</span></div>
+  </label>
+  <label class="opt" data-mode="off">
+    <input type="radio" name="mode" value="off">
+    <div><b>暂停</b><span>不自动点，手动处理</span></div>
+  </label>
+
+  <div class="stats">
+    <div>
+      <div class="num" id="count">0</div>
+      <div class="lbl">累计自动批准</div>
+    </div>
+    <button id="reset">清零</button>
+  </div>
+  <div id="log"></div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
